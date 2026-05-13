@@ -6,6 +6,11 @@ on:
       - develop    # DEV environment
       - main       # PROD environment
 
+  pull_request:
+    branches:
+      - develop
+      - main
+
 env:
   # Environment detection based on branch
   ENVIRONMENT: ${{ github.ref == 'refs/heads/main' && 'prod' || 'dev' }}
@@ -439,8 +444,36 @@ jobs:
             -var="image_tag=$IMAGE_TAG" \
             -out="$ENVIRONMENT.plan"
 
+      - name: Terraform show
+        if: github.event_name == 'pull_request' && steps.read-destroy-config.outputs.destroy != 'true'
+        working-directory: terraform
+        run: |
+          terraform show -json "$ENVIRONMENT.plan" > ../tfplan.json
+
+      - name: Setup Infracost
+        if: github.event_name == 'pull_request' && steps.read-destroy-config.outputs.destroy != 'true'
+        uses: infracost/actions/setup@v3
+        with:
+          api-key: ${{ secrets.INFRACOST_API_KEY }} # Necessário criar conta "free" e gerar api-key em (https://www.infracost.io/)
+          version: latest
+
+      - name: Infracost breakdown
+        if: github.event_name == 'pull_request' && steps.read-destroy-config.outputs.destroy != 'true'
+        run: |
+          infracost breakdown \
+            --path=tfplan.json \
+            --format=json \
+            --out-file=infracost.json
+
+      - name: Infracost comment
+        if: github.event_name == 'pull_request' && steps.read-destroy-config.outputs.destroy != 'true'
+        uses: infracost/actions/comment@v1
+        with:
+          path: infracost.json
+          github-token: ${{ secrets.GH_TOKEN }} # Necessário gerar Personal access token e criar secret (GH_TOKEN) com o personal-token.
+
       - name: Terraform Apply
-        if: steps.read-destroy-config.outputs.destroy != 'true'
+        if: steps.read-destroy-config.outputs.destroy != 'true' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop') && github.event_name == 'push'
         id: terraform-apply
         run: |
           cd terraform
